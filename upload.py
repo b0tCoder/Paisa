@@ -1,4 +1,3 @@
-```python
 #!/usr/bin/env python3
 """
 Automated YouTube Shorts uploader for output.mp4.
@@ -87,7 +86,6 @@ def build_snippet(meta: Dict[str, object]) -> Dict[str, object]:
     """Build YouTube Shorts title, description, tags, and category."""
     melody = str(meta.get("melody", "Classical Piano")).strip()
     title = f"Will it escape all 5 rings? 👀 ({melody}) {VIRAL_HASHTAGS}"
-    # YouTube title limit is 100 characters
     if len(title) > 100:
         title = f"Will it escape all 5 rings? 👀 {VIRAL_HASHTAGS}"
 
@@ -107,7 +105,7 @@ def build_snippet(meta: Dict[str, object]) -> Dict[str, object]:
         "title": title,
         "description": description,
         "tags": tags,
-        "categoryId": "24",  # Entertainment
+        "categoryId": "24",
     }
 
 
@@ -177,4 +175,3 @@ if __name__ == "__main__":
     except Exception as exc:
         print(f"[upload] ERROR: {exc}", file=sys.stderr)
         sys.exit(1)
-```
