@@ -486,6 +486,128 @@ def make_radial_glow(radius: int, color: Tuple[int, int, int], alpha_peak: int =
     size = radius * 2
     surf = pygame.Surface((size, size), pygame.SRCALPHA)
     yy, xx = np.ogrid[-radius:radius, -radius:radius]
-    dist = np.sqrt(
+    dist = np.sqrt(xx * xx + yy * yy) / float(radius)
+    falloff = np.clip(1.0 - dist, 0.0, 1.0) ** 2.4
+    alpha = (falloff * alpha_peak).astype(np.uint8)
 
-        
+    rgb = np.empty((size, size, 3), dtype=np.uint8)
+    rgb[:, :, 0] = color[0]
+    rgb[:, :, 1] = color[1]
+    rgb[:, :, 2] = color[2]
+
+    arr_rgb = pygame.surfarray.pixels3d(surf)
+    arr_alpha = pygame.surfarray.pixels_alpha(surf)
+    arr_rgb[:] = rgb.transpose(1, 0, 2)
+    arr_alpha[:] = alpha.T
+    del arr_rgb, arr_alpha
+    return surf
+
+
+def make_background_surface() -> pygame.Surface:
+    bg = pygame.Surface((WIDTH, HEIGHT))
+    y = np.linspace(0, HEIGHT - 1, HEIGHT)[:, None]
+    x = np.linspace(0, WIDTH - 1, WIDTH)[None, :]
+    dx = (x - CENTER_X) / (WIDTH * 0.85)
+    dy = (y - CENTER_Y) / (HEIGHT * 0.60)
+    glow = np.clip(1.0 - np.sqrt(dx * dx + dy * dy), 0.0, 1.0) ** 2.0
+
+    arr = pygame.surfarray.pixels3d(bg)
+    arr[:, :, 0] = np.clip(7 + glow * 16, 0, 255).astype(np.uint8).T
+    arr[:, :, 1] = np.clip(9 + glow * 14, 0, 255).astype(np.uint8).T
+    arr[:, :, 2] = np.clip(20 + glow * 34, 0, 255).astype(np.uint8).T
+    del arr
+    return bg
+
+
+def draw_eyes_emoji(surface: pygame.Surface, cx: int, cy: int, scale: float = 1.0) -> None:
+    eye_w = int(26 * scale)
+    eye_h = int(38 * scale)
+    gap = int(16 * scale)
+    for sign in (-1, 1):
+        ex = cx + sign * gap
+        rect = pygame.Rect(ex - eye_w // 2, cy - eye_h // 2, eye_w, eye_h)
+        pygame.draw.ellipse(surface, (255, 255, 255), rect)
+        pygame.draw.ellipse(surface, (35, 40, 60), rect, max(2, int(2.5 * scale)))
+        pr = max(4, int(8 * scale))
+        px = ex - int(3 * scale)
+        py = cy + int(4 * scale)
+        pygame.draw.circle(surface, (20, 22, 35), (px, py), pr)
+        pygame.draw.circle(surface, (255, 255, 255), (px - int(2 * scale), py - int(3 * scale)), max(2, int(2.5 * scale)))
+
+
+def load_bold_font(size: int) -> pygame.font.Font:
+    candidates = [
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+        "/usr/share/fonts/truetype/freefont/FreeSansBold.ttf",
+    ]
+    for path in candidates:
+        if os.path.exists(path):
+            return pygame.font.Font(path, size)
+    return pygame.font.SysFont("dejavusans,arial,helvetica", size, bold=True)
+
+
+def render_hook_overlay(
+    surface: pygame.Surface,
+    font_big: pygame.font.Font,
+    font_sub: pygame.font.Font,
+    rings_escaped: int,
+    melody_name: str,
+    progress: float,
+) -> None:
+    line1 = "Will it escape all 5 rings"
+    line2 = "before the song ends?"
+
+    card = pygame.Surface((WIDTH - 96, 210), pygame.SRCALPHA)
+    pygame.draw.rect(card, (10, 14, 28, 165), card.get_rect(), border_radius=32)
+    pygame.draw.rect(card, (255, 255, 255, 36), card.get_rect(), width=2, border_radius=32)
+    surface.blit(card, (48, 145))
+
+    for text, y, add_eyes in ((line1, 185, False), (line2, 258, True)):
+        shadow = font_big.render(text, True, (0, 0, 0))
+        fg = font_big.render(text, True, (250, 252, 255))
+        total_w = fg.get_width() + (76 if add_eyes else 0)
+        x = (WIDTH - total_w) // 2
+        surface.blit(shadow, (x + 4, y + 4))
+        surface.blit(fg, (x, y))
+        if add_eyes:
+            draw_eyes_emoji(surface, x + fg.get_width() + 42, y + fg.get_height() // 2 + 2, scale=1.05)
+
+    pill_y, pill_w, pill_h, pill_gap = HEIGHT - 230, 64, 14, 18
+    start_x = (WIDTH - (5 * pill_w + 4 * pill_gap)) // 2
+    for i in range(5):
+        rect = pygame.Rect(start_x + i * (pill_w + pill_gap), pill_y, pill_w, pill_h)
+        pygame.draw.rect(surface, RING_COLORS[i] if i < rings_escaped else (45, 55, 82), rect, border_radius=7)
+
+    label = font_sub.render(f"♪  {melody_name}  •  {rings_escaped}/5 Rings Escaped", True, (195, 210, 240))
+    surface.blit(label, ((WIDTH - label.get_width()) // 2, pill_y + 34))
+
+    bar_w, bar_h = 620, 8
+    bar_x, bar_y = (WIDTH - bar_w) // 2, pill_y + 92
+    pygame.draw.rect(surface, (35, 42, 65), (bar_x, bar_y, bar_w, bar_h), border_radius=4)
+    fill_w = max(8, int(bar_w * np.clip(progress, 0.0, 1.0)))
+    pygame.draw.rect(surface, (0, 235, 255), (bar_x, bar_y, fill_w, bar_h), border_radius=4)
+
+
+def draw_ring_neon(surface: pygame.Surface, ring: Ring, ox: float, oy: float) -> None:
+    if not ring.alive:
+        return
+
+    base_angle = ring.body.angle
+    start_a = base_angle + ring.gap_rad / 2.0
+    end_a = base_angle + 2.0 * math.pi - ring.gap_rad / 2.0
+
+    steps = 96
+    pts = [
+        (
+            int(CENTER_X + ox + ring.radius * math.cos(start_a + (end_a - start_a) * (i / steps))),
+            int(CENTER_Y + oy + ring.radius * math.sin(start_a + (end_a - start_a) * (i / steps))),
+        )
+        for i in range(steps + 1)
+    ]
+
+    flash = ring.flash
+    r = min(255, int(ring.color[0] + (255 - ring.color[0]) * flash))
+    g = min(255, int(ring.color[1] + (255 - ring.color[1]) * flash))
+    b
+    
