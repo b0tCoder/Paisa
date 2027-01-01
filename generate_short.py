@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import os
 
-# Must be configured before importing pygame for headless Linux / CI runners.
 os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
 os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
 
@@ -32,9 +31,6 @@ import numpy as np
 import pygame
 import pymunk
 
-# ---------------------------------------------------------------------------
-# Configuration
-# ---------------------------------------------------------------------------
 WIDTH = 1080
 HEIGHT = 1920
 FPS = 60
@@ -66,18 +62,17 @@ COLLISION_RING = 2
 RING_RADII = [145.0, 220.0, 295.0, 370.0, 445.0]
 RING_THICKNESS = 10.0
 RING_SEGMENTS = 72
-# Gap angles (degrees) tuned so the ball bounces rhythmically before escaping.
 RING_GAP_DEGREES = [42.0, 38.0, 34.0, 31.0, 29.0]
 RING_ANGULAR_SPEEDS = [1.08, -0.94, 0.82, -0.72, 0.64]
 
 NEON_PALETTE: List[Tuple[int, int, int]] = [
-    (0, 245, 255),    # Electric Cyan
-    (255, 45, 180),   # Hot Magenta
-    (95, 255, 120),   # Neon Lime
-    (255, 200, 35),   # Solar Gold
-    (165, 90, 255),   # Electric Violet
-    (255, 95, 65),    # Neon Coral
-    (55, 155, 255),   # Laser Blue
+    (0, 245, 255),
+    (255, 45, 180),
+    (95, 255, 120),
+    (255, 200, 35),
+    (165, 90, 255),
+    (255, 95, 65),
+    (55, 155, 255),
 ]
 
 RING_COLORS: List[Tuple[int, int, int]] = [
@@ -88,9 +83,6 @@ RING_COLORS: List[Tuple[int, int, int]] = [
     (80, 255, 145),
 ]
 
-# ---------------------------------------------------------------------------
-# Recognizable Public-Domain Melodies (MIDI note numbers)
-# ---------------------------------------------------------------------------
 NOTE_MAP: Dict[str, int] = {
     "C": 0, "C#": 1, "Db": 1, "D": 2, "D#": 3, "Eb": 3, "E": 4,
     "F": 5, "F#": 6, "Gb": 6, "G": 7, "G#": 8, "Ab": 8, "A": 9,
@@ -99,7 +91,6 @@ NOTE_MAP: Dict[str, int] = {
 
 
 def note_to_freq(note_name: str) -> float:
-    """Convert scientific pitch notation (e.g. 'E5', 'D#5') to Hz."""
     if len(note_name) >= 2 and note_name[1] in ("#", "b"):
         pitch, octave = note_name[:2], int(note_name[2:])
     else:
@@ -163,15 +154,12 @@ MELODIES: List[Tuple[str, List[str]]] = [
 ]
 
 
-# ---------------------------------------------------------------------------
-# Data Structures
-# ---------------------------------------------------------------------------
 @dataclass
 class AudioEvent:
     time_sec: float
-    kind: str  # "note", "boom", "finale"
+    kind: str
     freq: float = 440.0
-    pan: float = 0.0  # -1.0 (left) to +1.0 (right)
+    pan: float = 0.0
     velocity: float = 1.0
 
 
@@ -210,21 +198,15 @@ class Ring:
     flash: float = 0.0
 
 
-# ---------------------------------------------------------------------------
-# Audio Synthesizer (Warm Piano/Bell + Sub-Bass Boom + Stereo Reverb)
-# ---------------------------------------------------------------------------
 def synthesize_note(freq: float, velocity: float = 1.0, sr: int = SAMPLE_RATE) -> np.ndarray:
-    """Synthesize a warm, shimmering electric-piano / celesta bell tone."""
     duration = float(np.clip(1.65 - (freq - 220.0) / 1400.0, 0.85, 1.75))
     n = int(sr * duration)
     t = np.linspace(0.0, duration, n, endpoint=False, dtype=np.float64)
 
-    # Smooth percussive attack + warm two-stage exponential decay
     attack_len = max(1, int(sr * 0.0045))
     env = np.exp(-t * (2.6 + freq / 480.0)) * 0.72 + np.exp(-t * 11.5) * 0.28
     env[:attack_len] *= np.linspace(0.0, 1.0, attack_len)
 
-    # Harmonic partials with subtle bell shimmer & slight upper detuning
     partials = [
         (1.000, 1.00, 1.0),
         (2.000, 0.42, 1.5),
@@ -239,37 +221,29 @@ def synthesize_note(freq: float, velocity: float = 1.0, sr: int = SAMPLE_RATE) -
             p_env = np.exp(-t * (2.2 * decay_mult))
             signal += amp * p_env * np.sin(2.0 * np.pi * (freq * mult) * t)
 
-    # Soft hammer transient for tactile crispness
     hammer = np.sin(2.0 * np.pi * (freq * 2.5) * t) * np.exp(-t * 85.0) * 0.14
-    signal = (signal * env + hammer) * (0.34 * velocity)
-    return signal
+    return (signal * env + hammer) * (0.34 * velocity)
 
 
 def synthesize_bass_boom(sr: int = SAMPLE_RATE) -> np.ndarray:
-    """Synthesize a deep, satisfying sub-bass drop + glass shimmer for ring shatter."""
     duration = 0.85
     n = int(sr * duration)
     t = np.linspace(0.0, duration, n, endpoint=False, dtype=np.float64)
 
-    # Pitch drop from 145 Hz down to 36 Hz
-    f_start, f_end = 145.0, 36.0
-    k = 7.5
+    f_start, f_end, k = 145.0, 36.0, 7.5
     phase = 2.0 * np.pi * (f_end * t + ((f_start - f_end) / k) * (1.0 - np.exp(-k * t)))
 
     sub = np.sin(phase) * np.exp(-t * 4.2)
     punch = np.sin(2.0 * np.pi * 240.0 * t) * np.exp(-t * 42.0) * 0.45
-    # Subtle crystalline shatter shimmer
     rng = np.random.default_rng(42)
     noise = rng.standard_normal(n)
-    # Simple high-frequency tint via first difference
     shimmer = np.diff(noise, prepend=0.0) * np.exp(-t * 14.0) * 0.08
 
     attack = max(1, int(sr * 0.003))
     env = np.ones(n, dtype=np.float64)
     env[:attack] = np.linspace(0.0, 1.0, attack)
 
-    boom = np.tanh((sub * 1.35 + punch) * 1.2) * 0.62 + shimmer
-    return boom * env
+    return (np.tanh((sub * 1.35 + punch) * 1.2) * 0.62 + shimmer) * env
 
 
 def render_stereo_wav(
@@ -278,7 +252,6 @@ def render_stereo_wav(
     wav_path: Path,
     sr: int = SAMPLE_RATE,
 ) -> None:
-    """Mix all scheduled audio events into a frame-exact stereo 16-bit WAV file."""
     total_samples = int(round(total_duration * sr))
     left = np.zeros(total_samples, dtype=np.float64)
     right = np.zeros(total_samples, dtype=np.float64)
@@ -292,8 +265,7 @@ def render_stereo_wav(
             continue
 
         if ev.kind == "boom":
-            clip = boom_wave
-            pan = 0.0
+            clip, pan = boom_wave, 0.0
         else:
             key = (round(ev.freq, 2), round(ev.velocity, 2))
             clip = note_cache.get(key)
@@ -307,27 +279,21 @@ def render_stereo_wav(
         if seg_len <= 0:
             continue
 
-        # Constant-power stereo panning
         angle = (pan + 1.0) * (math.pi / 4.0)
-        gain_l = math.cos(angle)
-        gain_r = math.sin(angle)
-        left[start_idx:end_idx] += clip[:seg_len] * gain_l
-        right[start_idx:end_idx] += clip[:seg_len] * gain_r
+        left[start_idx:end_idx] += clip[:seg_len] * math.cos(angle)
+        right[start_idx:end_idx] += clip[:seg_len] * math.sin(angle)
 
-    # Subtle multi-tap stereo reverb for lush spaciousness
     taps = [
         (int(sr * 0.043), 0.16, 0.11),
         (int(sr * 0.089), 0.10, 0.14),
         (int(sr * 0.147), 0.07, 0.05),
     ]
-    rev_l = left.copy()
-    rev_r = right.copy()
+    rev_l, rev_r = left.copy(), right.copy()
     for delay, g_l, g_r in taps:
         if delay < total_samples:
             rev_l[delay:] += right[:-delay] * g_l
             rev_r[delay:] += left[:-delay] * g_r
 
-    # Soft mastering limiter (tanh) + normalize to -1 dBFS
     stereo = np.stack([rev_l, rev_r], axis=1)
     peak = float(np.max(np.abs(stereo))) if stereo.size else 0.0
     if peak > 1e-6:
@@ -335,14 +301,11 @@ def render_stereo_wav(
         stereo /= max(float(np.max(np.abs(stereo))), 1e-6)
         stereo *= 0.89
 
-    # Short 25ms fade-out at end to avoid clicks
     fade_len = min(int(sr * 0.025), total_samples)
     if fade_len > 1:
-        fade = np.linspace(1.0, 0.0, fade_len)[:, None]
-        stereo[-fade_len:] *= fade
+        stereo[-fade_len:] *= np.linspace(1.0, 0.0, fade_len)[:, None]
 
     pcm = np.clip(stereo * 32767.0, -32768, 32767).astype(np.int16)
-
     with wave.open(str(wav_path), "wb") as wf:
         wf.setnchannels(2)
         wf.setsampwidth(2)
@@ -350,9 +313,6 @@ def render_stereo_wav(
         wf.writeframes(pcm.tobytes())
 
 
-# ---------------------------------------------------------------------------
-# Physics World Builder
-# ---------------------------------------------------------------------------
 def build_ring(
     space: pymunk.Space,
     index: int,
@@ -362,7 +322,6 @@ def build_ring(
     initial_angle: float,
     color: Tuple[int, int, int],
 ) -> Ring:
-    """Create a kinematic rotating ring with a single gap."""
     body = pymunk.Body(body_type=pymunk.Body.KINEMATIC)
     body.position = (CENTER_X, CENTER_Y)
     body.angle = initial_angle
@@ -399,7 +358,6 @@ def build_ring(
 
 
 def create_simulation(seed: int):
-    """Initialize a fresh pymunk space, ball, and 5 concentric rings."""
     rng = random.Random(seed)
     space = pymunk.Space()
     space.gravity = (0.0, GRAVITY)
@@ -428,22 +386,22 @@ def create_simulation(seed: int):
     for idx in range(5):
         init_angle = rng.uniform(0.0, 2.0 * math.pi)
         ang_vel = RING_ANGULAR_SPEEDS[idx] * rng.uniform(0.92, 1.08)
-        ring = build_ring(
-            space=space,
-            index=idx,
-            radius=RING_RADII[idx],
-            gap_deg=RING_GAP_DEGREES[idx],
-            angular_velocity=ang_vel,
-            initial_angle=init_angle,
-            color=RING_COLORS[idx],
+        rings.append(
+            build_ring(
+                space=space,
+                index=idx,
+                radius=RING_RADII[idx],
+                gap_deg=RING_GAP_DEGREES[idx],
+                angular_velocity=ang_vel,
+                initial_angle=init_angle,
+                color=RING_COLORS[idx],
+            )
         )
-        rings.append(ring)
 
     return space, ball_body, ball_shape, rings
 
 
 def attach_collision_callback(space: pymunk.Space, callback) -> None:
-    """Attach post_solve collision handler (compatible with pymunk 6.x and 7.x)."""
     if hasattr(space, "on_collision"):
         space.on_collision(COLLISION_BALL, COLLISION_RING, post_solve=callback)
     else:
@@ -452,10 +410,6 @@ def attach_collision_callback(space: pymunk.Space, callback) -> None:
 
 
 def find_engaging_seed(base_seed: int, max_trials: int = 36) -> Tuple[int, float]:
-    """
-    Fast headless physics pre-scan (no rendering) to select a seed whose
-    pacing lands naturally in the 30-45s sweet spot with exciting ring escapes.
-    """
     best_seed = base_seed
     best_score = -1e9
     best_duration = 36.0
@@ -491,7 +445,6 @@ def find_engaging_seed(base_seed: int, max_trials: int = 36) -> Tuple[int, float
             space.step(dt)
             sim_t += dt
 
-            # Keep ball energetic
             vx, vy = ball_body.velocity
             spd = math.hypot(vx, vy)
             if spd < MIN_BALL_SPEED * 0.72 and spd > 1e-3:
@@ -510,12 +463,10 @@ def find_engaging_seed(base_seed: int, max_trials: int = 36) -> Tuple[int, float
                 if all_escaped_t + OUTRO_AFTER_ESCAPE >= MIN_DURATION:
                     break
 
-        # Score candidate: strongly prefer all 5 escapes landing between 28s and 41s
         if all_escaped_t is not None and 27.5 <= all_escaped_t <= 41.5:
             score = 1000.0 - abs(all_escaped_t - 34.5) * 10.0 + min(hits, 140)
             dur = min(MAX_DURATION, max(MIN_DURATION, all_escaped_t + OUTRO_AFTER_ESCAPE))
         else:
-            # Partial escape (3-4 rings) still builds suspense over 36-40s
             score = len(escape_times) * 120.0 + min(hits, 120) * 1.2
             if all_escaped_t is not None and all_escaped_t < 27.5:
                 score -= (27.5 - all_escaped_t) * 25.0
@@ -531,62 +482,10 @@ def find_engaging_seed(base_seed: int, max_trials: int = 36) -> Tuple[int, float
     return best_seed, float(np.clip(best_duration, MIN_DURATION, MAX_DURATION))
 
 
-# ---------------------------------------------------------------------------
-# Visual Helpers (Glow Textures, Vector Eyes Emoji, Background, HUD)
-# ---------------------------------------------------------------------------
 def make_radial_glow(radius: int, color: Tuple[int, int, int], alpha_peak: int = 180) -> pygame.Surface:
-    """Create a smooth radial glow surface for additive blending."""
     size = radius * 2
     surf = pygame.Surface((size, size), pygame.SRCALPHA)
     yy, xx = np.ogrid[-radius:radius, -radius:radius]
-    dist = np.sqrt(xx * xx + yy * yy) / float(radius)
-    falloff = np.clip(1.0 - dist, 0.0, 1.0) ** 2.4
-    alpha = (falloff * alpha_peak).astype(np.uint8)
+    dist = np.sqrt(
 
-    rgb = np.empty((size, size, 3), dtype=np.uint8)
-    rgb[:, :, 0] = color[0]
-    rgb[:, :, 1] = color[1]
-    rgb[:, :, 2] = color[2]
-
-    arr_rgb = pygame.surfarray.pixels3d(surf)
-    arr_alpha = pygame.surfarray.pixels_alpha(surf)
-    arr_rgb[:] = rgb.transpose(1, 0, 2)
-    arr_alpha[:] = alpha.T
-    del arr_rgb, arr_alpha
-    return surf
-
-
-def make_background_surface() -> pygame.Surface:
-    """Pre-render a rich deep-space radial gradient background."""
-    bg = pygame.Surface((WIDTH, HEIGHT))
-    y = np.linspace(0, HEIGHT - 1, HEIGHT)[:, None]
-    x = np.linspace(0, WIDTH - 1, WIDTH)[None, :]
-    dx = (x - CENTER_X) / (WIDTH * 0.85)
-    dy = (y - CENTER_Y) / (HEIGHT * 0.60)
-    dist = np.sqrt(dx * dx + dy * dy)
-    glow = np.clip(1.0 - dist, 0.0, 1.0) ** 2.0
-
-    r = np.clip(7 + glow * 16, 0, 255).astype(np.uint8)
-    g = np.clip(9 + glow * 14, 0, 255).astype(np.uint8)
-    b = np.clip(20 + glow * 34, 0, 255).astype(np.uint8)
-
-    arr = pygame.surfarray.pixels3d(bg)
-    arr[:, :, 0] = r.T
-    arr[:, :, 1] = g.T
-    arr[:, :, 2] = b.T
-    del arr
-    return bg
-
-
-def draw_eyes_emoji(surface: pygame.Surface, cx: int, cy: int, scale: float = 1.0) -> None:
-    """Draw a crisp vector '👀' emoji so headless Linux never renders tofu boxes."""
-    eye_w = int(26 * scale)
-    eye_h = int(38 * scale)
-    gap = int(16 * scale)
-    for sign in (-1, 1):
-        ex = cx + sign * gap
-        rect = pygame.Rect(ex - eye_w // 2, cy - eye_h // 2, eye_w, eye_h)
-        pygame.draw.ellipse(surface, (255, 255, 255), rect)
-        pygame.draw.ellipse(surface, (35, 40, 60), rect, max(2, int(2.5 * scale)))
-        pr = max(4, int(8 * scale))
-      
+        
